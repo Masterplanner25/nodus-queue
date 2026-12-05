@@ -4,16 +4,17 @@
 > Part of the [Masterplan Infinite Weave](https://www.the-master-plan.com/) ecosystem.
 > Created by Shawn Knight.
 
-**Notes:** tenacity required; redis is optional. Skip redis tests with --ignore=tests/test_redis_backend.py in dev.
+**Notes:** tenacity required; redis is optional (`[redis]` extra). The Redis backend tests run against fakeredis and need `fakeredis[lua]` (the `lupa` package); without it, skip them with --ignore=tests/test_redis_backend.py.
 
 ## Status
 
-v0.1.0 — prepared, not yet published. All GitHub repos aligned at github.com/Masterplanner25.
+v0.1.0 — published on PyPI: https://pypi.org/project/nodus-queue/
 
 ## Install
 
 ```
-pip install nodus-queue  # once published
+pip install nodus-queue
+pip install "nodus-queue[redis]"  # + Redis backend
 pip install -e . --no-deps  # dev install
 ```
 

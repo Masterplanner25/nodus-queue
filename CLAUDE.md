@@ -42,8 +42,8 @@ entirely. To run the Redis tests, install `fakeredis[lua]` into a venv first; on
 machine, check that `lupa`'s native module actually imports (Windows Application Control
 blocks unfamiliar DLLs).
 
-`CONTRIBUTING.md` says a plain `pytest tests/ -q` works without a live Redis "using
-fakeredis"; that is only true with `lupa` installed.
+`CONTRIBUTING.md` says this too (fixed 2026-12-05). With `lupa` added via
+`pip install --target` and put on `PYTHONPATH`, all 14 tests in the file pass.
 
 Ruff is not configured here and does not run anywhere; `ruff check .` currently reports
 unused imports.
