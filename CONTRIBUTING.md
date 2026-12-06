@@ -8,17 +8,27 @@ cd nodus-queue
 pip install -e ".[dev]"
 ```
 
-The `dev` extra includes `fakeredis` so Redis backend tests can run without
-a live Redis server.
+The Redis backend tests (`tests/test_redis_backend.py`) do not need a Redis
+server: they run `RedisQueueBackend` against `fakeredis`. The backend uses Lua
+scripts (`EVALSHA`), and fakeredis implements those only when the `lupa`
+package is installed. The `dev` extra installs plain `fakeredis`, without
+`lupa`, so install it as well:
+
+```bash
+pip install "fakeredis[lua]"
+```
+
+Without `lupa`, the 13 Lua-using tests in that file fail with
+`unknown command 'evalsha'`. Without `fakeredis` at all, the file is skipped.
 
 ## Running tests
 
 ```bash
-# Without live Redis (uses fakeredis)
+# Everything, including the Redis backend tests (needs fakeredis[lua])
 pytest tests/ -q
 
-# Redis backend tests require a live Redis server
-pytest tests/test_redis_backend.py -q
+# Without the Redis backend tests
+pytest tests/ -q --ignore=tests/test_redis_backend.py
 ```
 
 ## Code style

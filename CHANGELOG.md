@@ -15,31 +15,46 @@ Initial release.
 
 ### Added
 
-- **`QueueJobPayload`** — serialisable job envelope. Fields: `job_id`,
-  `task_name`, `payload` (dict | None), `idempotency_key`, `enqueued_at`,
-  `attempt_count`, `max_attempts`, `delay_seconds`. `to_json()` / `from_json()`.
+(This entry was corrected on 2026-12-05 to match the code that shipped. The
+package code has not changed since the initial commit, so the corrections
+describe 0.1.0 as released. The original entry named fields and methods that
+do not exist.)
 
-- **`InMemoryQueueBackend`** — thread-safe in-process backend for dev and tests.
-  Timer-based delayed enqueue. `enqueue(job)`, `dequeue(timeout?)`,
-  `ack(job_id)`, `nack(job_id)`, `get_dlq()`, `drain_dlq()`, `len()`.
+- **`QueueJobPayload`** — serialisable job envelope (dataclass). Fields:
+  `job_id`, `task_name`, `idempotency_key` (defaults to `job_id`), `context`
+  (dict), `retry_metadata` (dict), `enqueued_at` (UTC ISO 8601).
+  `to_json()` / `from_json()`; `from_json()` drops unknown fields.
 
-- **`RedisQueueBackend`** — LPUSH/BRPOP single-consumer backend. Lua-script
-  capacity guard. Visibility-timeout in-flight tracking. Delayed jobs via
-  Redis sorted set. DLQ on max-attempts exhaustion. `enqueue`, `dequeue`,
-  `ack`, `nack`, `get_dlq`, `drain_dlq`. Requires `[redis]` extra.
+- **`DistributedQueueBackend`** — abstract base class both backends
+  implement. Abstract: `enqueue`, `dequeue(timeout=5)`, `ack`,
+  `fail(job_id, error="")`, `get_dlq_depth`. With defaults:
+  `enqueue_delayed`, `process_delayed_jobs`, `requeue_stale_jobs`,
+  `remove_dead_letter`, `drain_dead_letters`, `get_metrics`, `assert_ready`,
+  `health_snapshot`.
 
-- **`DistributedQueueBackend`** — protocol / ABC that both backends implement.
+- **`InMemoryQueueBackend`** — thread-safe in-process backend for dev and
+  tests. In-flight tracking, DLQ, `threading.Timer` delayed enqueue, capacity
+  limit. Test helpers: `qsize()`, `get_dead_letters()`, `get_inflight_ids()`.
 
-- **`QUEUE_NAME_DEFAULT`** — default queue name constant.
+- **`RedisQueueBackend(url, queue_name=..., max_queue_size=None, metrics=None,
+  circuit_breaker_threshold=5, circuit_breaker_open_seconds=30.0)`** —
+  LPUSH/BRPOP backend. Lua-script capacity guard. In-flight hash for
+  visibility-timeout recovery (`requeue_stale_jobs`). Delayed jobs in a sorted
+  set, promoted by `process_delayed_jobs()`. `fail()` moves a job straight to
+  the DLQ (there is no attempt counting). Retries transient Redis errors with
+  tenacity and has a circuit breaker. Requires the `[redis]` extra.
 
-- **`QueueMetrics`** — noop base class; subclass and override hooks to wire
+- **`QUEUE_NAME_DEFAULT`** — `"nodus:jobs"`.
+
+- **`QueueMetrics`** — no-op base class; subclass and override hooks to wire
   Prometheus counters/gauges.
 
 - **`QueueSaturatedError`** — raised when a backend rejects work at capacity.
 
-- **`get_queue(redis_url?, queue_name?)`** — process-level singleton.
-  Returns `RedisQueueBackend` when `REDIS_URL` is set, `InMemoryQueueBackend`
-  otherwise.
+- **`get_queue(*, force_memory=False, metrics=None, on_backend_change=None)`**
+  — process-level singleton. Configured from the environment (`REDIS_URL`,
+  `NODUS_QUEUE_NAME`, ...). Returns `RedisQueueBackend` when `REDIS_URL` is
+  set and reachable, `InMemoryQueueBackend` otherwise.
 
 - **`reset_queue()`** — clears singleton (for test isolation).
 
@@ -50,11 +65,11 @@ Initial release.
 - **`attempt_queue_backend_reconnect()`** — tries to restore Redis after
   degraded in-memory fallback.
 
-- **53 tests** across 4 test files. Redis tests (`test_redis_backend.py`)
-  require a live Redis server — skip with
-  `--ignore=tests/test_redis_backend.py` in dev.
+- **53 tests** across 4 test files. The Redis backend tests
+  (`test_redis_backend.py`) run against `fakeredis`, not a live server, and
+  need `fakeredis[lua]` for the Lua scripts.
 
 - **One required dependency:** `tenacity>=8.0.0` (retry logic in Redis
-  reconnect). Optional `[redis]` extra adds `redis>=4.0.0`.
+  operations). Optional `[redis]` extra adds `redis>=4.0.0`.
 
-[0.1.0]: https://github.com/Masterplanner25/nodus-queue/releases/tag/v0.1.0
+[0.1.0]: https://pypi.org/project/nodus-queue/0.1.0/

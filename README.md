@@ -86,6 +86,10 @@ class MyMetrics(QueueMetrics):
 q = get_queue(metrics=MyMetrics())
 ```
 
+`get_queue()` returns a process-wide singleton, so `metrics` and `on_backend_change` take
+effect only on the call that creates it. Once a backend exists they are ignored; call
+`reset_queue()` first, or pass them on the first call.
+
 ## Backend change callback
 
 ```python
@@ -95,17 +99,23 @@ def on_change(event: str, payload: dict) -> None:
 q = get_queue(on_backend_change=on_change)
 ```
 
+The callback fires with `"degraded"` when `REDIS_URL` is set but Redis cannot be reached and
+the queue falls back to memory, and with `"recovered"` when
+`attempt_queue_backend_reconnect()` restores Redis. It does not fire when `REDIS_URL` is
+unset.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `REDIS_URL` | — | Redis connection URL |
-| `NODUS_QUEUE_NAME` | `nodus:jobs` | Key prefix for all queue Redis keys |
-| `NODUS_QUEUE_MAXSIZE` | `100` | Hard capacity limit |
-| `NODUS_REQUIRE_REDIS` | `false` | Fail on startup if Redis is unavailable |
+| `NODUS_QUEUE_NAME` | `nodus:jobs` | Key prefix for all queue Redis keys (fallback name: `AINDY_QUEUE_NAME`) |
+| `NODUS_QUEUE_MAXSIZE` | `100` | Hard capacity limit (fallback names: `MAX_QUEUE_SIZE`, `AINDY_ASYNC_QUEUE_MAXSIZE`) |
+| `NODUS_QUEUE_SATURATION_THRESHOLD` | the capacity limit | Reported as `saturation_threshold` in `get_metrics()`; capped at the capacity limit |
+| `NODUS_REQUIRE_REDIS` | `false` | When `REDIS_URL` is set but Redis cannot be reached, raise instead of falling back to memory. Has no effect when `REDIS_URL` is unset (fallback name: `AINDY_REQUIRE_REDIS`) |
 | `EXECUTION_MODE` | `thread` | `distributed` requires `REDIS_URL` |
 | `ENV` | — | `production`/`prod` requires `REDIS_URL` |
-| `TESTING` / `TEST_MODE` | — | Auto-select in-memory backend |
+| `TESTING` / `TEST_MODE` | — | `1`/`true`/`yes` selects the in-memory backend, even when `REDIS_URL` is set |
 
 ## Extracted from
 
