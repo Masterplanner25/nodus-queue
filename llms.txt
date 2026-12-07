@@ -1,6 +1,6 @@
 # nodus-queue
 
-> RedisQueueBackend LPUSH/BRPOP+Lua, DLQ, delayed jobs.
+> RedisQueueBackend: LPUSH, atomic Lua moves between list, in-flight hash and DLQ; delayed jobs.
 > Part of the [Masterplan Infinite Weave](https://www.the-master-plan.com/) ecosystem.
 > Created by Shawn Knight.
 

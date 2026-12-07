@@ -206,15 +206,26 @@ class DistributedQueueBackend(ABC):
 # Redis backend
 # ---------------------------------------------------------------------------
 
-class RedisQueueBackend(DistributedQueueBackend):
-    """Redis-backed FIFO queue using LPUSH / BRPOP.
+# A blocking RedisQueueBackend.dequeue() polls its atomic pop script (#6),
+# starting at this interval in seconds and doubling up to the maximum.
+_DEQUEUE_POLL_START = 0.05
+_DEQUEUE_POLL_MAX = 0.5
 
-    BRPOP is atomic — only one worker receives each message regardless of how
-    many worker processes are running.
+
+class RedisQueueBackend(DistributedQueueBackend):
+    """Redis-backed FIFO queue: LPUSH to enqueue, a Lua script to dequeue.
+
+    Every move between keys is one Lua script, so a dequeued job is always in
+    the list, the in-flight hash or the dead-letter list, even if the worker
+    dies mid-call (#6): dequeue pops and records in-flight in one step, fail
+    moves in-flight to the DLQ in one step, and requeue_stale_jobs moves
+    in-flight back to the list in one step. Only one worker receives each job.
+    A blocking ``dequeue(timeout)`` polls that script, since a script cannot
+    block.
 
     Key layout (``queue_name`` = ``nodus:jobs`` by default)::
 
-        nodus:jobs           — main job list   (LPUSH left / BRPOP right)
+        nodus:jobs           — main job list   (LPUSH left / Lua RPOP right)
         nodus:jobs:inflight  — hash { job_id → {payload, dequeued_at} }
         nodus:jobs:delayed   — sorted set; score = execute_at Unix timestamp
         nodus:jobs:dead      — dead letter list
@@ -222,7 +233,7 @@ class RedisQueueBackend(DistributedQueueBackend):
     Args:
         url: Redis connection URL (e.g. ``redis://localhost:6379/0``).
         queue_name: Key prefix for all queue-related Redis keys.
-        max_queue_size: Hard capacity limit.  Defaults to ``NODUS_QUEUE_MAXSIZE``
+        max_queue_size: Capacity for new work.  Defaults to ``NODUS_QUEUE_MAXSIZE``
             env var or 100.
         metrics: Optional ``QueueMetrics`` instance for observability hooks.
         circuit_breaker_threshold: Consecutive Redis failures before the
@@ -255,6 +266,58 @@ end
 return redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
 """
 
+    # KEYS: queue, in-flight hash, DLQ.  ARGV: now (ISO 8601).
+    # Pops one job and records it in-flight in the same step. A payload that is
+    # not a JSON object with a string job_id cannot be tracked in-flight, so it
+    # goes to the DLQ instead of vanishing.
+    _DEQUEUE_LUA = """
+local raw = redis.call('RPOP', KEYS[1])
+if not raw then
+    return false
+end
+local ok, job = pcall(cjson.decode, raw)
+if ok and type(job) == 'table' and type(job.job_id) == 'string' and job.job_id ~= '' then
+    redis.call('HSET', KEYS[2], job.job_id,
+        cjson.encode({payload = raw, dequeued_at = ARGV[1]}))
+    return {'ok', raw}
+end
+redis.call('LPUSH', KEYS[3], cjson.encode({
+    job_id = '', payload_raw = raw, failed_at = ARGV[1],
+    error = 'malformed payload: not a JSON object with a job_id'}))
+return {'malformed', raw}
+"""
+
+    # KEYS: in-flight hash, DLQ.  ARGV: job_id, error, failed_at.
+    _FAIL_LUA = """
+local entry = redis.call('HGET', KEYS[1], ARGV[1])
+local payload = ''
+if entry then
+    local ok, e = pcall(cjson.decode, entry)
+    if ok and type(e) == 'table' and type(e.payload) == 'string' then
+        payload = e.payload
+    end
+    redis.call('HDEL', KEYS[1], ARGV[1])
+end
+redis.call('LPUSH', KEYS[2], cjson.encode({
+    job_id = ARGV[1], payload_raw = payload, error = ARGV[2], failed_at = ARGV[3]}))
+if entry then
+    return 1
+end
+return 0
+"""
+
+    # KEYS: in-flight hash, queue.  ARGV: job_id, the entry as read, payload.
+    # Moves the job back only if its entry is still the one the caller judged
+    # stale: a concurrent recoverer, or a redelivery of the same job_id, wins.
+    _REQUEUE_STALE_LUA = """
+if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then
+    return 0
+end
+redis.call('HDEL', KEYS[1], ARGV[1])
+redis.call('LPUSH', KEYS[2], ARGV[3])
+return 1
+"""
+
     def __init__(
         self,
         url: str,
@@ -277,11 +340,7 @@ return redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
         self._inflight_key = f"{queue_name}:inflight"
         self._delayed_key = f"{queue_name}:delayed"
         self._dlq_key = f"{queue_name}:dead"
-        self._process_delayed = self._redis.register_script(self._PROCESS_DELAYED_LUA)
-        self._enqueue_with_capacity = self._redis.register_script(self._ENQUEUE_WITH_CAPACITY_LUA)
-        self._enqueue_delayed_with_capacity = self._redis.register_script(
-            self._ENQUEUE_DELAYED_WITH_CAPACITY_LUA
-        )
+        self._register_scripts()
         import redis as _redis_module  # noqa: PLC0415
         self._redis_exceptions = (
             _redis_module.ConnectionError,
@@ -293,6 +352,16 @@ return redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
         self._circuit_breaker_threshold = circuit_breaker_threshold
         self._circuit_breaker_open_seconds = circuit_breaker_open_seconds
         self._metrics = metrics or QueueMetrics()
+
+    def _register_scripts(self) -> None:
+        """Register every Lua script against ``self._redis``."""
+        register = self._redis.register_script
+        self._process_delayed = register(self._PROCESS_DELAYED_LUA)
+        self._enqueue_with_capacity = register(self._ENQUEUE_WITH_CAPACITY_LUA)
+        self._enqueue_delayed_with_capacity = register(self._ENQUEUE_DELAYED_WITH_CAPACITY_LUA)
+        self._dequeue_script = register(self._DEQUEUE_LUA)
+        self._fail_script = register(self._FAIL_LUA)
+        self._requeue_stale_script = register(self._REQUEUE_STALE_LUA)
 
     def _check_circuit_breaker(self) -> None:
         import redis  # noqa: PLC0415
@@ -361,30 +430,46 @@ return redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
         )
         self._metrics.on_snapshot(self.backend_name, self.get_metrics())
 
+    def _dequeue_once(self) -> Optional[list]:
+        now = datetime.now(timezone.utc).isoformat()
+        return self._run_redis_operation(
+            "dequeue",
+            lambda: self._dequeue_script(
+                keys=[self._queue_name, self._inflight_key, self._dlq_key],
+                args=[now],
+            ),
+        )
+
     def dequeue(self, timeout: int = 5) -> Optional[QueueJobPayload]:
         self._check_circuit_breaker()
-        result = self._run_redis_operation(
-            "dequeue",
-            (lambda: self._redis.rpop(self._queue_name))
-            if timeout == 0
-            else (lambda: self._redis.brpop(self._queue_name, timeout=timeout)),
-        )
-        if result is None:
+        # Poll the atomic pop: a Lua script cannot block (#6). The interval
+        # doubles from _DEQUEUE_POLL_START to _DEQUEUE_POLL_MAX, so an idle
+        # worker makes a few calls a second and a busy one is not slowed.
+        deadline = time.monotonic() + max(0, timeout)
+        interval = _DEQUEUE_POLL_START
+        while True:
+            result = self._dequeue_once()
+            if result is not None:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(interval, remaining))
+            interval = min(interval * 2, _DEQUEUE_POLL_MAX)
+        status, raw = result
+        if status != "ok":
+            logger.error("[Queue:redis] malformed payload dead-lettered: raw=%r", raw[:200])
+            self._metrics.on_failure(self.backend_name, "job")
+            self._metrics.on_snapshot(self.backend_name, self.get_metrics())
             return None
-        raw = result if timeout == 0 else result[1]
         try:
             job = QueueJobPayload.from_json(raw)
         except Exception as exc:
+            # Already in flight under its job_id: dead-letter it, or
+            # requeue_stale_jobs() would redeliver it forever.
             logger.error("[Queue:redis] deserialise failed: %s — raw=%r", exc, raw[:200])
+            self.fail(json.loads(raw)["job_id"], f"malformed payload: {exc}")
             return None
-        inflight_entry = json.dumps({
-            "payload": raw,
-            "dequeued_at": datetime.now(timezone.utc).isoformat(),
-        })
-        self._run_redis_operation(
-            "dequeue_inflight_hset",
-            lambda: self._redis.hset(self._inflight_key, job.job_id, inflight_entry),
-        )
         self._metrics.on_dequeue(self.backend_name)
         self._metrics.on_snapshot(self.backend_name, self.get_metrics())
         return job
@@ -398,27 +483,13 @@ return redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
         self._metrics.on_snapshot(self.backend_name, self.get_metrics())
 
     def fail(self, job_id: str, error: str = "") -> None:
-        inflight_raw = self._run_redis_operation(
-            "fail_hget",
-            lambda: self._redis.hget(self._inflight_key, job_id),
-        )
+        # In-flight to DLQ in one step (#6): a crash cannot drop it in between.
         self._run_redis_operation(
-            "fail_hdel",
-            lambda: self._redis.hdel(self._inflight_key, job_id),
-        )
-        try:
-            payload_raw = json.loads(inflight_raw or "{}").get("payload", "")
-        except Exception:
-            payload_raw = ""
-        dlq_entry = json.dumps({
-            "job_id": job_id,
-            "payload_raw": payload_raw,
-            "error": error,
-            "failed_at": datetime.now(timezone.utc).isoformat(),
-        })
-        self._run_redis_operation(
-            "fail_lpush_dlq",
-            lambda: self._redis.lpush(self._dlq_key, dlq_entry),
+            "fail",
+            lambda: self._fail_script(
+                keys=[self._inflight_key, self._dlq_key],
+                args=[job_id, error, datetime.now(timezone.utc).isoformat()],
+            ),
         )
         self._metrics.on_failure(self.backend_name, "job")
         self._metrics.on_snapshot(self.backend_name, self.get_metrics())
@@ -476,7 +547,8 @@ return redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
     def requeue_stale_jobs(self, timeout_seconds: int = 300) -> int:
         """Re-enqueue in-flight jobs dequeued more than *timeout_seconds* ago.
 
-        Safe to call from multiple workers concurrently — the first HDEL wins.
+        Safe to call from multiple workers concurrently: each move is one Lua
+        script that acts only if the entry is unchanged, so the first wins.
         Returns the number of jobs re-enqueued.
         """
         now = datetime.now(timezone.utc)
@@ -492,18 +564,16 @@ return redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
                 age_seconds = (now - dequeued_at).total_seconds()
                 if age_seconds <= timeout_seconds:
                     continue
-                removed = self._run_redis_operation(
-                    "requeue_stale_jobs_hdel",
-                    lambda job_id=job_id: self._redis.hdel(self._inflight_key, job_id),
+                moved = self._run_redis_operation(
+                    "requeue_stale_jobs",
+                    lambda job_id=job_id, entry_raw=entry_raw, payload=entry["payload"]:
+                        self._requeue_stale_script(
+                            keys=[self._inflight_key, self._queue_name],
+                            args=[job_id, entry_raw, payload],
+                        ),
                 )
-                if not removed:
+                if not int(moved):
                     continue
-                self._run_redis_operation(
-                    "requeue_stale_jobs_lpush",
-                    lambda payload=entry["payload"]: self._redis.lpush(
-                        self._queue_name, payload
-                    ),
-                )
                 requeued += 1
                 logger.info(
                     "[Queue:redis] requeued stale job_id=%s age=%.0fs", job_id, age_seconds

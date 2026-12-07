@@ -3,7 +3,7 @@
 ## What this is, and where it sits
 
 A job queue: `QueueJobPayload`, an in-process `InMemoryQueueBackend`, a Redis
-`RedisQueueBackend` (LPUSH/BRPOP, Lua capacity guard, in-flight tracking, delayed jobs,
+`RedisQueueBackend` (LPUSH, atomic Lua moves, capacity guard, in-flight tracking, delayed jobs,
 DLQ), and the `get_queue()` process singleton that picks between them. Published to
 **PyPI** as `nodus-queue`. One required dependency, `tenacity`; `redis` is the `[redis]`
 extra.
@@ -60,6 +60,12 @@ clean, since type checkers in consuming projects now read these annotations.
   renaming, since an existing deployment may set only the old name. A test that calls it must pin those variables (the tests use
   `patch.dict(os.environ, {...})`) and call `reset_queue()` afterwards, or a `REDIS_URL` in
   the developer's shell leaks into the run.
+- **In `RedisQueueBackend`, a job moves between keys in one Lua script, never in two
+  commands** (#6): the list, the in-flight hash and the DLQ must always hold every job a
+  crash could strand. `dequeue`, `fail` and `requeue_stale_jobs` used to take two or
+  three calls, and a crash between them lost the job. A blocking `dequeue` polls the pop
+  script, since scripts cannot block. Register a new script in `_register_scripts()`;
+  the test helper calls it too.
 - `InMemoryQueueBackend` must stay a drop-in for `RedisQueueBackend`: same
   `DistributedQueueBackend` protocol (CONTRIBUTING.md).
 - `tmp_demo/` and `.nodus/` are gitignored artefacts; do not commit them.
