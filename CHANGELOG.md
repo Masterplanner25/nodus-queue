@@ -27,6 +27,15 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   to prevent. Both paths now raise `RuntimeError` at startup, through one check.
   `force_memory=True` and `TESTING`/`TEST_MODE` still give memory. **Not additive:** a
   process that sets the flag without `REDIS_URL` used to start and now does not.
+- **#5: the in-memory backend readmits stale and delayed jobs past capacity, instead of
+  hanging or dropping them.** Its inner `queue.Queue` was bounded as well as
+  `enqueue()` checking capacity. So `requeue_stale_jobs()` blocked forever on a full
+  queue, with the job already out of the in-flight map, and a delayed job whose timer
+  fired into a full queue raised `queue.Full` in the timer thread and was lost. The
+  inner queue is unbounded now, and capacity is checked once, at admission, under a
+  lock, so concurrent `enqueue()` calls can no longer see a raw `queue.Full` either.
+  New work is still refused with `QueueSaturatedError`. This matches
+  `RedisQueueBackend`, which readmits stale jobs past capacity.
 - **#7: the `dev` extra installs `fakeredis[lua]`.** It installed plain `fakeredis`,
   which cannot run the Redis backend's Lua scripts, so after `pip install -e ".[dev]"`
   13 of the 14 Redis backend tests failed with `unknown command 'evalsha'`. Without

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from unittest.mock import MagicMock
 
@@ -212,3 +213,75 @@ def test_health_snapshot_includes_backend_name():
     snap = q.health_snapshot()
     assert snap["backend"] == "memory"
     assert snap["degraded"] is False
+
+
+# ── Readmission past capacity (#5) ────────────────────────────────────────────
+# The inner queue.Queue was bounded as well as _reject_if_full() checking
+# capacity, and readmission hit the bound.
+
+
+# closes: #5
+def test_requeue_stale_jobs_does_not_block_on_a_full_queue():
+    q = InMemoryQueueBackend(max_queue_size=2)
+    q.enqueue(_job("A"))
+    q.dequeue(timeout=1)          # A in flight
+    q.enqueue(_job("B"))
+    q.enqueue(_job("C"))       # 2/2
+    time.sleep(0.05)              # A's age must exceed 0; the clock can repeat on Windows
+    result = []
+    t = threading.Thread(target=lambda: result.append(q.requeue_stale_jobs(timeout_seconds=0)),
+                         daemon=True)
+    t.start()
+    t.join(3)
+    assert not t.is_alive(), "requeue_stale_jobs() blocked on a full queue"
+    assert result == [1]
+    assert q.qsize() == 3, "the stale job is readmitted past capacity, as on Redis"
+    assert q.get_inflight_ids() == []
+    with pytest.raises(QueueSaturatedError):
+        q.enqueue(_job("D"))   # new work is still refused
+
+
+# closes: #5
+def test_a_delayed_job_firing_into_a_full_queue_is_delivered():
+    q = InMemoryQueueBackend(max_queue_size=2)
+    q.enqueue(_job("A"))
+    q.dequeue(timeout=1)                      # A in flight
+    q.enqueue_delayed(_job("D"), 0.3)      # D holds a slot
+    q.enqueue(_job("B"))                   # capacity reached
+    time.sleep(0.05)                          # A's age must exceed 0
+    assert q.requeue_stale_jobs(timeout_seconds=0) == 1   # A readmitted past it
+    deadline = time.monotonic() + 5
+    while q.get_metrics()["delayed_jobs"] and time.monotonic() < deadline:
+        time.sleep(0.05)
+    ids = []
+    while (j := q.dequeue(timeout=0.1)) is not None:
+        ids.append(j.job_id)
+    assert sorted(ids) == ["A", "B", "D"], ids
+    assert q.get_dead_letters() == []
+
+
+# closes: #5
+def test_concurrent_enqueues_never_exceed_capacity_or_leak_queue_full():
+    # Check and put are one step: without the admission lock two threads could
+    # both pass the check, and the loser saw queue.Full (bounded) or the queue
+    # overshot its capacity (unbounded).
+    q = InMemoryQueueBackend(max_queue_size=5)
+    errors: list[BaseException] = []
+    start = threading.Barrier(20)
+
+    def worker(i: int) -> None:
+        start.wait()
+        try:
+            q.enqueue(_job(str(i)))
+        except QueueSaturatedError:
+            pass
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert errors == []
+    assert q.qsize() == 5

@@ -603,7 +603,15 @@ class InMemoryQueueBackend(DistributedQueueBackend):
         self._metrics = metrics or QueueMetrics()
         self._degraded = degraded
         self._fallback_reason = fallback_reason
-        self._q: queue.Queue[QueueJobPayload] = queue.Queue(maxsize=self._max_queue_size)
+        # Unbounded on purpose (#5). Capacity is an admission rule for new work,
+        # checked once in _admit(). A bound here as well made readmission collide
+        # with it: requeue_stale_jobs() blocked forever on a full queue, and a
+        # delayed job whose timer fired into one was dropped. Already-accepted
+        # work is readmitted past capacity, as RedisQueueBackend does.
+        self._q: queue.Queue[QueueJobPayload] = queue.Queue()
+        # Held across the capacity check and the put (or the delayed-slot
+        # reservation), so two callers cannot both pass the check.
+        self._admit_lock = threading.Lock()
         self._inflight: dict[str, tuple[QueueJobPayload, datetime]] = {}
         self._inflight_lock = threading.Lock()
         self._dlq: list[dict] = []
@@ -637,8 +645,9 @@ class InMemoryQueueBackend(DistributedQueueBackend):
             )
 
     def enqueue(self, payload: QueueJobPayload) -> None:
-        self._reject_if_full()
-        self._q.put_nowait(payload)
+        with self._admit_lock:
+            self._reject_if_full()
+            self._q.put_nowait(payload)
         self._metrics.on_enqueue(self.backend_name, "accepted")
         logger.debug(
             "[Queue:mem] enqueued job_id=%s task=%s", payload.job_id, payload.task_name
@@ -678,9 +687,10 @@ class InMemoryQueueBackend(DistributedQueueBackend):
 
     def enqueue_delayed(self, payload: QueueJobPayload, delay_seconds: float) -> None:
         """Schedule enqueue after *delay_seconds* using a daemon Timer."""
-        self._reject_if_full()
-        with self._timers_lock:
-            self._delayed_count += 1
+        with self._admit_lock:
+            self._reject_if_full()
+            with self._timers_lock:
+                self._delayed_count += 1
 
         def _fire() -> None:
             try:
@@ -714,7 +724,7 @@ class InMemoryQueueBackend(DistributedQueueBackend):
             for job_id, _ in to_requeue:
                 del self._inflight[job_id]
         for _, job in to_requeue:
-            self._q.put(job)
+            self._q.put_nowait(job)  # unbounded: readmitted past capacity, never blocks
             logger.info("[Queue:mem] requeued stale job_id=%s", job.job_id)
         self._metrics.on_snapshot(self.backend_name, self.get_metrics())
         return len(to_requeue)

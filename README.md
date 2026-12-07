@@ -110,7 +110,7 @@ unset.
 |---|---|---|
 | `REDIS_URL` | — | Redis connection URL |
 | `NODUS_QUEUE_NAME` | `nodus:jobs` | Key prefix for all queue Redis keys (fallback name: `AINDY_QUEUE_NAME`) |
-| `NODUS_QUEUE_MAXSIZE` | `100` | Hard capacity limit (fallback names: `MAX_QUEUE_SIZE`, `AINDY_ASYNC_QUEUE_MAXSIZE`) |
+| `NODUS_QUEUE_MAXSIZE` | `100` | Capacity for new work: `enqueue()` and `enqueue_delayed()` raise `QueueSaturatedError` at it. A stale job readmitted by `requeue_stale_jobs()` was already accepted, so it is queued even past the limit, on both backends (fallback names: `MAX_QUEUE_SIZE`, `AINDY_ASYNC_QUEUE_MAXSIZE`) |
 | `NODUS_QUEUE_SATURATION_THRESHOLD` | the capacity limit | Reported as `saturation_threshold` in `get_metrics()`; capped at the capacity limit |
 | `NODUS_REQUIRE_REDIS` | `false` | `get_queue()` raises `RuntimeError` at startup rather than use the in-memory queue, whether `REDIS_URL` is unset or Redis cannot be reached. `force_memory=True` and test mode still give memory (fallback name: `AINDY_REQUIRE_REDIS`) |
 | `EXECUTION_MODE` | `thread` | `distributed` requires `REDIS_URL` |
