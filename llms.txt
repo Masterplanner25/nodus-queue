@@ -10,7 +10,7 @@
 
 ## Status
 
-v0.1.0 — published on PyPI: https://pypi.org/project/nodus-queue/
+v0.2.0 — published on PyPI: https://pypi.org/project/nodus-queue/
 
 ## Install
 

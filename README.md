@@ -2,7 +2,7 @@
 
 Distributed job queue with Dead Letter Queue, delayed jobs, in-flight tracking, and visibility-timeout recovery. Redis backend for multi-instance production; in-memory fallback for dev and tests. Zero hard dependencies beyond `tenacity`.
 
-> **Status:** v0.1.0 — published on [PyPI](https://pypi.org/project/nodus-queue/).
+> **Status:** v0.2.0 — published on [PyPI](https://pypi.org/project/nodus-queue/).
 
 ## Install
 

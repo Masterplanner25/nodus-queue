@@ -81,7 +81,8 @@ when releasing.
 
 ## Release
 
-Published on PyPI by hand; no tags or GitHub releases exist for past versions.
+Published on PyPI by hand. 0.1.0 has no tag or GitHub release; 0.2.0 is the first
+with both (`v0.2.0`).
 
 1. `CHANGELOG.md` `[Unreleased]` → `[X.Y.Z] — date`; bump `pyproject.toml`.
 2. Run the suite. PR to `main` and merge it (`main` requires a PR).

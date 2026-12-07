@@ -7,6 +7,19 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [0.2.0] — 2026-12-06
+
+**A minor, because two fixes change what callers get.** With `NODUS_REQUIRE_REDIS=true`
+and no `REDIS_URL`, `get_queue()` now refuses to start (#4). A blocking Redis
+`dequeue(timeout)` polls an atomic script instead of `BRPOP`, so an idle worker can
+see a new job up to 0.5 s later, and a malformed payload is dead-lettered instead of
+dropped (#6). Also: no job can be lost between Redis keys (#6), the in-memory backend
+no longer hangs or drops readmitted jobs at capacity (#5), the `dev` extra runs the
+Redis tests (#7), `py.typed`, packaging metadata, and CI. The Redis key layout is
+unchanged, so a queue written by 0.1.0 keeps working.
+
 ### Added
 
 - **`py.typed`.** The package's annotations are now read by type checkers in projects
@@ -118,4 +131,5 @@ do not exist.)
 - **One required dependency:** `tenacity>=8.0.0` (retry logic in Redis
   operations). Optional `[redis]` extra adds `redis>=4.0.0`.
 
+[0.2.0]: https://github.com/Masterplanner25/nodus-queue/releases/tag/v0.2.0
 [0.1.0]: https://pypi.org/project/nodus-queue/0.1.0/
