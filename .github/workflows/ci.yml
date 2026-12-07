@@ -26,11 +26,14 @@ jobs:
             3.12
             3.11
 
-      # No Redis server: tests/test_redis_backend.py runs against fakeredis.
-      # The backend's Lua scripts need fakeredis[lua]; the dev extra installs
-      # plain fakeredis (#7), so it is added here until the extra carries it.
+      # No Redis server: tests/test_redis_backend.py runs against fakeredis,
+      # which needs lupa for the backend's Lua scripts. The dev extra installs
+      # fakeredis[lua] (#7); the import below proves it did, because without
+      # lupa that test file skips rather than fails.
       - name: Install
-        run: python -m pip install -e ".[dev]" "fakeredis[lua]" ruff==0.17.6 mypy==2.1.0
+        run: |
+          python -m pip install -e ".[dev]" ruff==0.17.6 mypy==2.1.0
+          python -c "import lupa"
 
       - name: Ruff
         run: python -m ruff check .
@@ -38,15 +41,15 @@ jobs:
       - name: Mypy
         run: python -m mypy nodus_queue --ignore-missing-imports
 
-      # Every test runs, the Redis backend file included: a skip would hide
-      # exactly the tests the lua install above exists for.
+      # Every test runs, the Redis backend file included; -rs lists any skip.
       - name: Pytest (3.11)
         run: python -m pytest -q -rs
 
       - name: Pytest (3.12, 3.13)
         run: |
           for v in 3.12 3.13; do
-            python$v -m pip install --quiet -e ".[dev]" "fakeredis[lua]"
+            python$v -m pip install --quiet -e ".[dev]"
+            python$v -c "import lupa"
             python$v -m pytest -q -rs
           done
 

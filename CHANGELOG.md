@@ -18,6 +18,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   file listed; Python 3.13 is declared, as CI now tests it; `Typing :: Typed` and
   Changelog/Issues links are added.
 
+### Fixed
+
+- **#7: the `dev` extra installs `fakeredis[lua]`.** It installed plain `fakeredis`,
+  which cannot run the Redis backend's Lua scripts, so after `pip install -e ".[dev]"`
+  13 of the 14 Redis backend tests failed with `unknown command 'evalsha'`. Without
+  `lupa` that test file now skips with a reason instead. Development only: nothing
+  installed at runtime changes.
+
 ---
 
 ## [0.1.0] — 2026-05-31

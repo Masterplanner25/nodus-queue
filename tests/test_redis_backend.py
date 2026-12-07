@@ -1,7 +1,9 @@
 """Redis backend tests using fakeredis.
 
-Requires: pip install fakeredis[lua]
-Skips automatically when fakeredis is not installed.
+Needs fakeredis[lua], which the dev extra installs (#7). Skips when fakeredis
+is missing, and when lupa is: without it fakeredis cannot run the backend's
+Lua scripts, and 13 of these tests used to fail with "unknown command
+'evalsha'". CI asserts lupa imports, so it never takes that skip.
 """
 from __future__ import annotations
 
@@ -13,6 +15,11 @@ import pytest
 from nodus_queue import QueueJobPayload, QueueMetrics, QueueSaturatedError
 
 fakeredis = pytest.importorskip("fakeredis", reason="fakeredis not installed")
+pytest.importorskip(
+    "lupa",
+    reason="fakeredis runs the backend's Lua scripts only with lupa; "
+    "pip install -e '.[dev]' installs fakeredis[lua] (#7)",
+)
 
 try:
     import fakeredis.aioredis  # noqa: F401

@@ -10,22 +10,16 @@ pip install -e ".[dev]"
 
 The Redis backend tests (`tests/test_redis_backend.py`) do not need a Redis
 server: they run `RedisQueueBackend` against `fakeredis`. The backend uses Lua
-scripts (`EVALSHA`), and fakeredis implements those only when the `lupa`
-package is installed. The `dev` extra installs plain `fakeredis`, without
-`lupa`, so install it as well:
-
-```bash
-pip install "fakeredis[lua]"
-```
-
-Without `lupa`, the 13 Lua-using tests in that file fail with
-`unknown command 'evalsha'`. Without `fakeredis` at all, the file is skipped.
+scripts (`EVALSHA`), which fakeredis runs only with the `lupa` package; the
+`dev` extra installs `fakeredis[lua]`, so nothing more is needed. If `fakeredis`
+or `lupa` is missing, that file is skipped with a reason, so check the skip line
+before reading a run as complete.
 
 ## Running tests
 
 ```bash
-# Everything, including the Redis backend tests (needs fakeredis[lua])
-pytest tests/ -q
+# Everything, including the Redis backend tests; -rs lists any skip
+pytest tests/ -q -rs
 
 # Without the Redis backend tests
 pytest tests/ -q --ignore=tests/test_redis_backend.py
@@ -58,7 +52,7 @@ request, and nothing merges until the `test` check passes on a branch up to date
 2. Add tests for any new behaviour.
 3. Add an entry under `[Unreleased]` in `CHANGELOG.md` in the same pull request, for
    any change a user could notice. Reference the issue number.
-4. Run the whole suite with `fakeredis[lua]` installed, plus ruff and mypy.
+4. Run the whole suite with no skips, plus ruff and mypy.
 5. Open a pull request saying what changes and why. CI (`.github/workflows/ci.yml`)
    runs ruff, mypy, the full suite on Python 3.11, 3.12 and 3.13, a build with
    `twine check`, and a smoke test of the installed wheel with no extras.
