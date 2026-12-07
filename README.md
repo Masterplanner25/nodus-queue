@@ -117,6 +117,17 @@ unset.
 | `ENV` | — | `production`/`prod` requires `REDIS_URL` |
 | `TESTING` / `TEST_MODE` | — | `1`/`true`/`yes` selects the in-memory backend, even when `REDIS_URL` is set |
 
+## What this is not
+
+- **Not topic pub/sub.** `dequeue()` gives each job to exactly one worker (competing
+  consumers, with ack, DLQ and visibility-timeout recovery). To publish one message to
+  *every* subscriber, use [nodus-events](https://github.com/Masterplanner25/nodus-events)
+  (`EventBus`: Redis pub/sub with a local fallback). The two delivery models are
+  separate types on purpose; one `dequeue` cannot mean both.
+- **No RabbitMQ or Kafka backend.** The backends are Redis and in-memory.
+  `DistributedQueueBackend` is the extension point, and `RedisQueueBackend` the worked
+  example; a broker backend will be added when a deployment needs one, not before.
+
 ## Extracted from
 
 `AINDY/core/distributed_queue.py` in the A.I.N.D.Y. runtime.
