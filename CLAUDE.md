@@ -53,7 +53,8 @@ blocks unfamiliar DLLs).
 `pip install --target` and put on `PYTHONPATH`, all 14 tests in the file pass.
 
 Ruff runs in CI with the rule set stated in `pyproject.toml` (`E4`, `E7`, `E9`, `F`), pinned
-to 0.17.6; mypy runs on `nodus_queue`. Both are clean.
+to 0.17.6; mypy runs on `nodus_queue`. Both are clean, and the package ships `py.typed`: keep mypy
+clean, since type checkers in consuming projects now read these annotations.
 
 ## Rules
 
@@ -90,7 +91,9 @@ Published on PyPI by hand; no tags or GitHub releases exist for past versions.
 
 ## Repo mechanics
 
-- **Default branch is `main`**, and merging requires a PR. Branch, PR, the user merges.
+- **Default branch is `main`**, protected: a PR, the `test` check passing on an up-to-date
+  branch, admins included; no force-push or deletion. Branches delete on merge. Branch,
+  PR, the user merges.
 - Commit with the `Co-Authored-By: Claude <model you are running> <noreply@anthropic.com>`
   trailer.
 - A commit or PR body with `fix`/`close`/`resolve` before `#N` closes issue N on merge, even
