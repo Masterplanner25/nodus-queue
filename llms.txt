@@ -4,7 +4,7 @@
 > Part of the [Masterplan Infinite Weave](https://www.the-master-plan.com/) ecosystem.
 > Created by Shawn Knight.
 
-**Notes:** tenacity required; redis is optional (`[redis]` extra). The Redis backend tests run against fakeredis and need `fakeredis[lua]` (the `lupa` package); without it, skip them with --ignore=tests/test_redis_backend.py.
+**Notes:** tenacity required; redis is optional (`[redis]` extra). The Redis backend tests run against fakeredis and need `fakeredis[lua]` (the `lupa` package), which the `dev` extra installs; without lupa that test file skips.
 
 ## Status
 

@@ -26,7 +26,8 @@ dependencies = ["tenacity>=8.0.0"]
 
 [project.optional-dependencies]
 redis = ["redis>=4.0.0"]
-dev   = ["pytest>=8.0", "fakeredis>=2.0.0", "redis>=4.0.0"]
+# fakeredis runs RedisQueueBackend's Lua scripts only with lupa, hence [lua] (#7).
+dev   = ["pytest>=8.0", "fakeredis[lua]>=2.0.0", "redis>=4.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/Masterplanner25/nodus-queue"

@@ -31,26 +31,21 @@ cd C:\dev\nodus-queue
 The language repo's `.venv` has this package installed editable.
 
 **CI** (`.github/workflows/ci.yml`, one job named `test`) runs on every push and PR:
-ruff, mypy, the **whole** suite (Redis backend file included, with `fakeredis[lua]`) on
+ruff, mypy, the **whole** suite (Redis backend file included; it asserts `lupa` imports) on
 3.11, 3.12 and 3.13, a build plus `twine check`, and a smoke test of the installed wheel
 with no extras (no `redis`; `get_queue()` falls back to memory; `RedisQueueBackend`'s
 first parameter is still `url`, which nodus-sdk passes positionally). `test` is the
 required status check on `main`; rename the job and the protection rule must change
 with it.
 
-**Why `--ignore=tests/test_redis_backend.py`.** Those tests do not talk to a Redis server;
-they run `RedisQueueBackend` against `fakeredis`. But the backend uses Lua scripts
-(`EVALSHA`), and fakeredis only implements them with the `lupa` package installed
-(`fakeredis[lua]`, as the test file's docstring says). The `dev` extra in `pyproject.toml`
-pins plain `fakeredis>=2.0.0`, without `[lua]`, so in an environment built from it (and in
-the language repo's `.venv`) every Lua-using test fails with
-`ResponseError: unknown command 'evalsha'`. The file skips only when fakeredis is missing
-entirely. To run the Redis tests, install `fakeredis[lua]` into a venv first; on this
-machine, check that `lupa`'s native module actually imports (Windows Application Control
-blocks unfamiliar DLLs).
-
-`CONTRIBUTING.md` says this too (fixed 2026-12-05). With `lupa` added via
-`pip install --target` and put on `PYTHONPATH`, all 14 tests in the file pass.
+**The Redis tests need `lupa`.** They run `RedisQueueBackend` against `fakeredis`, not a
+server, and the backend's Lua scripts (`EVALSHA`) run in fakeredis only with `lupa`. The
+`dev` extra installs `fakeredis[lua]` (#7; it installed plain `fakeredis` until then, and
+13 tests failed with `unknown command 'evalsha'`), and `tests/test_packaging.py` pins
+that. Without `lupa`, `tests/test_redis_backend.py` **skips** with a reason, so a local
+"passed" can hide 14 tests: read the skip line. The language repo's `.venv` has no
+`lupa`. On this machine, check that `lupa`'s native module imports before trusting a
+run (Windows Application Control blocks unfamiliar DLLs).
 
 Ruff runs in CI with the rule set stated in `pyproject.toml` (`E4`, `E7`, `E9`, `F`), pinned
 to 0.17.6; mypy runs on `nodus_queue`. Both are clean, and the package ships `py.typed`: keep mypy
