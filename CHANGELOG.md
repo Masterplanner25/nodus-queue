@@ -20,6 +20,13 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **#4: `NODUS_REQUIRE_REDIS=true` refuses the in-memory queue when `REDIS_URL` is
+  unset.** The flag was read only when `REDIS_URL` was set and Redis unreachable; with
+  the variable missing (a typo, a secret not mounted), `get_queue()` returned a
+  process-local queue that loses every job on restart, which is what the flag exists
+  to prevent. Both paths now raise `RuntimeError` at startup, through one check.
+  `force_memory=True` and `TESTING`/`TEST_MODE` still give memory. **Not additive:** a
+  process that sets the flag without `REDIS_URL` used to start and now does not.
 - **#7: the `dev` extra installs `fakeredis[lua]`.** It installed plain `fakeredis`,
   which cannot run the Redis backend's Lua scripts, so after `pip install -e ".[dev]"`
   13 of the 14 Redis backend tests failed with `unknown command 'evalsha'`. Without
