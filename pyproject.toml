@@ -7,7 +7,8 @@ name = "nodus-queue"
 version = "0.1.0"
 description = "Distributed job queue with DLQ, delayed jobs, in-flight tracking, Redis backend, and in-memory fallback"
 authors = [{ name = "Shawn Knight" }]
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.11"
 keywords = ["queue", "redis", "distributed", "jobs", "dlq", "nodus"]
@@ -17,6 +18,9 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: System :: Distributed Computing",
+  "Typing :: Typed",
 ]
 dependencies = ["tenacity>=8.0.0"]
 
@@ -27,10 +31,15 @@ dev   = ["pytest>=8.0", "fakeredis>=2.0.0", "redis>=4.0.0"]
 [project.urls]
 Homepage = "https://github.com/Masterplanner25/nodus-queue"
 Repository = "https://github.com/Masterplanner25/nodus-queue"
+Changelog = "https://github.com/Masterplanner25/nodus-queue/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Masterplanner25/nodus-queue/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["nodus_queue*"]
+
+[tool.setuptools.package-data]
+nodus_queue = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
