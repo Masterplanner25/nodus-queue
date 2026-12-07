@@ -18,8 +18,11 @@ How it relates to Nodus:
   first positional argument. Renaming, reordering or making keyword-only the first parameter
   of `RedisQueueBackend.__init__` breaks that bridge, and nothing here would notice.
   Run nodus-sdk's suite (`C:\dev\nodus-sdk`) after changing the public API.
-- Open issue #1 (topic pub/sub and broker backends) records what this package does not do:
-  it answers the job-queue half of Nodus#84, not the fan-out half.
+- **Scope, decided 2026-12-06 (#1):** a job queue only. Topic pub/sub (fan-out) is
+  **nodus-events**' `EventBus`, a separate package, and stays out of this one; if it ever
+  came here it would be a separate type, never a mode of `dequeue`. No RabbitMQ or Kafka
+  backend until a consumer needs one (none did at the decision); `DistributedQueueBackend`
+  is the extension point. README "What this is not" states this for users.
 
 ## Running and testing
 
