@@ -39,6 +39,21 @@ def _require_redis() -> bool:
     }
 
 
+def _refuse_memory_if_redis_required(reason: str, cause: Optional[Exception] = None) -> None:
+    """Raise when NODUS_REQUIRE_REDIS forbids the in-memory backend.
+
+    Every path in ``get_queue()`` that would choose memory without being asked
+    calls this: Redis configured but unreachable, and Redis not configured at
+    all (#4: that path skipped the flag). ``force_memory=True`` and test mode
+    are explicit requests for memory and do not.
+    """
+    if _require_redis():
+        raise RuntimeError(
+            f"NODUS_REQUIRE_REDIS=true but {reason}. "
+            "Set NODUS_REQUIRE_REDIS=false to allow the in-memory queue."
+        ) from cause
+
+
 def _fallback_to_memory(
     exc: Exception,
     *,
@@ -46,11 +61,7 @@ def _fallback_to_memory(
     on_backend_change: Optional[Callable[[str, dict], None]],
     queue_name: str,
 ) -> InMemoryQueueBackend:
-    if _require_redis():
-        raise RuntimeError(
-            f"NODUS_REQUIRE_REDIS=true but Redis is unavailable: {exc}. "
-            "Set NODUS_REQUIRE_REDIS=false to allow in-memory fallback."
-        ) from exc
+    _refuse_memory_if_redis_required(f"Redis is unavailable: {exc}", exc)
 
     metrics.on_fallback()
     logger.warning(
@@ -84,7 +95,9 @@ def get_queue(
     1. ``force_memory=True`` → fresh ``InMemoryQueueBackend`` (not cached).
     2. ``TESTING=1`` / ``TEST_MODE=1`` → ``InMemoryQueueBackend`` (cached).
     3. ``REDIS_URL`` is set → ``RedisQueueBackend``.
-    4. Fallback → ``InMemoryQueueBackend`` with a warning.
+    4. Fallback → ``InMemoryQueueBackend`` with a warning, unless
+       ``NODUS_REQUIRE_REDIS=true``, which raises ``RuntimeError`` whether
+       ``REDIS_URL`` is unreachable or unset.
 
     Args:
         force_memory: Return a fresh in-memory backend, bypassing the singleton.
@@ -154,6 +167,7 @@ def get_queue(
                     "Jobs would be lost on process restart with an in-memory queue. "
                     "Set REDIS_URL or switch to EXECUTION_MODE=thread."
                 )
+            _refuse_memory_if_redis_required("REDIS_URL is not set")
             logger.warning(
                 "[Queue] REDIS_URL not set — using in-memory queue. "
                 "Multi-process distributed execution requires Redis."

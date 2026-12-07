@@ -15,8 +15,11 @@ from nodus_queue import (
 
 
 @pytest.fixture(autouse=True)
-def _reset():
-    """Ensure the singleton is cleared before and after every test."""
+def _reset(monkeypatch):
+    """Clear the singleton before and after every test, and the require-Redis
+    flags, so a developer's shell cannot change which backend a test gets."""
+    for name in ("NODUS_REQUIRE_REDIS", "AINDY_REQUIRE_REDIS"):
+        monkeypatch.delenv(name, raising=False)
     reset_queue()
     yield
     reset_queue()
@@ -127,3 +130,45 @@ def test_health_snapshot_shape():
     assert "degraded" in snap
     assert "metrics" in snap
     assert snap["backend"] == "memory"
+
+
+# ── NODUS_REQUIRE_REDIS (#4) ──────────────────────────────────────────────────
+# The flag was read only on the Redis-unreachable path; with REDIS_URL unset,
+# get_queue() returned memory without consulting it.
+
+_NO_REDIS = {"REDIS_URL": "", "TESTING": "false", "TEST_MODE": "false", "ENV": "",
+             "EXECUTION_MODE": "thread"}
+
+
+# closes: #4
+@pytest.mark.parametrize("flag", ["NODUS_REQUIRE_REDIS", "AINDY_REQUIRE_REDIS"])
+def test_require_redis_raises_when_redis_url_is_unset(flag):
+    with patch.dict(os.environ, {**_NO_REDIS, flag: "true"}):
+        with pytest.raises(RuntimeError, match="NODUS_REQUIRE_REDIS=true but REDIS_URL is not set"):
+            get_queue()
+        with pytest.raises(RuntimeError):
+            get_queue()  # nothing was cached by the refused call
+
+
+# closes: #4
+def test_require_redis_raises_when_redis_is_unreachable():
+    env = {**_NO_REDIS, "REDIS_URL": "redis://127.0.0.1:1/0", "NODUS_REQUIRE_REDIS": "true"}
+    with patch.dict(os.environ, env):
+        with patch("nodus_queue.queue.RedisQueueBackend", side_effect=ConnectionError("refused")):
+            with pytest.raises(RuntimeError, match="NODUS_REQUIRE_REDIS=true but Redis is unavailable: refused"):
+                get_queue()
+
+
+# closes: #4
+def test_explicit_memory_requests_ignore_require_redis():
+    # force_memory=True and test mode ask for memory; the flag guards only the
+    # paths that would choose it implicitly.
+    with patch.dict(os.environ, {**_NO_REDIS, "NODUS_REQUIRE_REDIS": "true"}):
+        assert isinstance(get_queue(force_memory=True), InMemoryQueueBackend)
+    with patch.dict(os.environ, {**_NO_REDIS, "NODUS_REQUIRE_REDIS": "true", "TESTING": "true"}):
+        assert isinstance(get_queue(), InMemoryQueueBackend)
+
+
+def test_require_redis_false_still_allows_memory_when_unset():
+    with patch.dict(os.environ, {**_NO_REDIS, "NODUS_REQUIRE_REDIS": "false"}):
+        assert isinstance(get_queue(), InMemoryQueueBackend)
