@@ -28,8 +28,15 @@ cd C:\dev\nodus-queue
 & "C:/dev/Coding Language/.venv/Scripts/python.exe" -m pytest -q --ignore=tests/test_redis_backend.py
 ```
 
-The language repo's `.venv` has this package installed editable. **There is no CI in this
-repo**: a local run is the only check before merge.
+The language repo's `.venv` has this package installed editable.
+
+**CI** (`.github/workflows/ci.yml`, one job named `test`) runs on every push and PR:
+ruff, mypy, the **whole** suite (Redis backend file included, with `fakeredis[lua]`) on
+3.11, 3.12 and 3.13, a build plus `twine check`, and a smoke test of the installed wheel
+with no extras (no `redis`; `get_queue()` falls back to memory; `RedisQueueBackend`'s
+first parameter is still `url`, which nodus-sdk passes positionally). `test` is the
+required status check on `main`; rename the job and the protection rule must change
+with it.
 
 **Why `--ignore=tests/test_redis_backend.py`.** Those tests do not talk to a Redis server;
 they run `RedisQueueBackend` against `fakeredis`. But the backend uses Lua scripts
@@ -45,8 +52,8 @@ blocks unfamiliar DLLs).
 `CONTRIBUTING.md` says this too (fixed 2026-12-05). With `lupa` added via
 `pip install --target` and put on `PYTHONPATH`, all 14 tests in the file pass.
 
-Ruff is not configured here and does not run anywhere; `ruff check .` currently reports
-unused imports.
+Ruff runs in CI with the rule set stated in `pyproject.toml` (`E4`, `E7`, `E9`, `F`), pinned
+to 0.17.6; mypy runs on `nodus_queue`. Both are clean.
 
 ## Rules
 

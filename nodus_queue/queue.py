@@ -10,9 +10,7 @@ from .backends import (
     QUEUE_NAME_DEFAULT,
     DistributedQueueBackend,
     InMemoryQueueBackend,
-    QueueSaturatedError,
     RedisQueueBackend,
-    _queue_capacity_limit,
 )
 from .metrics import QueueMetrics
 

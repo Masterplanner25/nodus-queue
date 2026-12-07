@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # `test` is the required status check on `main` (branch protection). Rename
+  # the job and the protection rule has to change with it, or every PR waits
+  # forever on a check that never reports.
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # actions/checkout v4.3.1
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # actions/setup-python v5.6.0
+        with:
+          # The last one listed becomes `python`: 3.11, the requires-python
+          # floor, which the build and wheel steps below use. One job on
+          # purpose: a matrix would rename the check to `test (3.11)` and so on.
+          python-version: |
+            3.13
+            3.12
+            3.11
+
+      # No Redis server: tests/test_redis_backend.py runs against fakeredis.
+      # The backend's Lua scripts need fakeredis[lua]; the dev extra installs
+      # plain fakeredis (#7), so it is added here until the extra carries it.
+      - name: Install
+        run: python -m pip install -e ".[dev]" "fakeredis[lua]" ruff==0.17.6 mypy==2.1.0
+
+      - name: Ruff
+        run: python -m ruff check .
+
+      - name: Mypy
+        run: python -m mypy nodus_queue --ignore-missing-imports
+
+      # Every test runs, the Redis backend file included: a skip would hide
+      # exactly the tests the lua install above exists for.
+      - name: Pytest (3.11)
+        run: python -m pytest -q -rs
+
+      - name: Pytest (3.12, 3.13)
+        run: |
+          for v in 3.12 3.13; do
+            python$v -m pip install --quiet -e ".[dev]" "fakeredis[lua]"
+            python$v -m pytest -q -rs
+          done
+
+      # The release uploads these files as built, so check here that they
+      # build and that PyPI will accept the metadata.
+      - name: Build and check the distribution
+        run: |
+          python -m pip install --quiet build twine
+          python -m build
+          python -m twine check dist/*
+
+      # Installed with no extras, from /tmp so the checkout cannot shadow it.
+      # redis is the [redis] extra and imported lazily, so without it every
+      # name still imports and get_queue() falls back to memory. nodus-sdk's
+      # bridge imports RedisQueueBackend from the root and passes the URL as
+      # the first positional argument.
+      - name: Installed wheel smoke test (no extras)
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/python -m pip install --quiet "$(ls dist/*.whl)"
+          cd /tmp
+          env -u REDIS_URL /tmp/wheel-venv/bin/python -c "
+          import importlib.util, inspect
+          import nodus_queue
+          assert '/tmp/wheel-venv/' in nodus_queue.__file__, nodus_queue.__file__
+          assert importlib.util.find_spec('redis') is None, 'redis installed without the extra'
+          from nodus_queue import (DistributedQueueBackend, InMemoryQueueBackend, QueueJobPayload,
+                                   QueueMetrics, QueueSaturatedError, RedisQueueBackend, get_queue, reset_queue)
+          first = list(inspect.signature(RedisQueueBackend.__init__).parameters)[1]
+          assert first == 'url', f'nodus-sdk passes the URL positionally; first parameter is {first!r}'
+          q = get_queue()
+          assert isinstance(q, InMemoryQueueBackend), type(q)
+          job = QueueJobPayload(job_id='j1', task_name='t')
+          q.enqueue(job)
+          got = q.dequeue(timeout=1)
+          assert got is not None and got.job_id == 'j1', got
+          q.ack('j1')
+          reset_queue()
+          print('ok', nodus_queue.__file__)
+          "
