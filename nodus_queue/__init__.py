@@ -1,7 +1,7 @@
 """nodus-queue — distributed job queue with DLQ, delayed jobs, and in-flight tracking.
 
 Backends:
-    RedisQueueBackend       — LPUSH/BRPOP; single-consumer atomic; Lua-script capacity guard
+    RedisQueueBackend       — LPUSH; each move between keys is one Lua script; capacity guard
     InMemoryQueueBackend    — thread-safe; Timer-based delayed enqueue; for tests and dev
 
 Payload:

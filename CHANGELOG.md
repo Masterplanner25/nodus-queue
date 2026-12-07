@@ -36,6 +36,17 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lock, so concurrent `enqueue()` calls can no longer see a raw `queue.Full` either.
   New work is still refused with `QueueSaturatedError`. This matches
   `RedisQueueBackend`, which readmits stale jobs past capacity.
+- **#6: the Redis backend moves each job between keys in one atomic step.**
+  `dequeue()` popped the job and recorded it in-flight as two commands, `fail()` read,
+  removed and dead-lettered it as three, and `requeue_stale_jobs()` removed and re-pushed
+  it as two. A worker crash or lost connection in between left the job in no key, where
+  nothing could recover it. Each is now one Lua script. A blocking `dequeue(timeout)`
+  polls the pop script (50 ms, doubling to 500 ms) instead of `BRPOP`, because a
+  script cannot block: an idle worker can wait up to 0.5 s longer for a new job, and
+  makes a few Redis calls a second. No minimum Redis version, and the key layout is
+  unchanged, so a queue written by 0.1.0 keeps working. A payload that is not JSON
+  with a `job_id`, or does not deserialise, is now dead-lettered instead of popped and
+  dropped.
 - **#7: the `dev` extra installs `fakeredis[lua]`.** It installed plain `fakeredis`,
   which cannot run the Redis backend's Lua scripts, so after `pip install -e ".[dev]"`
   13 of the 14 Redis backend tests failed with `unknown command 'evalsha'`. Without
